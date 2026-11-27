@@ -163,6 +163,12 @@ def normaliseer_projectcode(code: str) -> str:
     code = re.sub(r"-{2,}", "-", code)
     return code
 RE_HEADERVELD = re.compile(r"^(Statutaire bedrijfsnaam|Statutory company name|Periode|Period|Application period|Kosten/uitgaven|Costs/expenses|Startdatum|Start date|Starting date|Start project|Startdatum project|[^\n:]{0,60}(?:uren|hours)[^\n:]{0,60})\s*:\s*(.*)$", re.IGNORECASE)
+# Striktere variant zonder het generieke uren/hours-vangnet, puur voor het
+# vooruitkijken naar een echte projectkop (_is_echte_projectkop). Dat
+# generieke stuk matcht te makkelijk op een toevallige regel die ergens
+# "uren"/"hours" bevat (bv. een algemene samenvattingsregel in een
+# inleiding), wat anders een fantoomproject bevestigt i.p.v. ontkracht.
+RE_KOPBLOK_STRICT = re.compile(r"^(Statutaire bedrijfsnaam|Statutory company name|Periode|Period|Application period|Kosten/uitgaven|Costs/expenses|Startdatum|Start date|Starting date|Start project|Startdatum project)\s*:\s*(.*)$", re.IGNORECASE)
 # Vangnet: startdatum-label zonder dubbele punt (vergeten scheidingsteken),
 # bv. "Starting date 01-01-2026" i.p.v. "Starting date: 01-01-2026". Alleen
 # voor de startdatum-labels zelf, niet voor de overige/generieke labels
@@ -461,7 +467,8 @@ def classificeer_techniek(par) -> str:
     # als component-grens, waardoor de modus (tk/to/tr) niet terug naar "tk"
     # springt en de knelpunttekst van dat component in het verkeerde veld
     # belandt.
-    if ((is_bold(par) or is_underlined(par) or par.style.name == "List Paragraph") and len(t) < 70
+    if ((is_bold(par) or is_underlined(par) or par.style.name == "List Paragraph")
+            and len(t) < 110 and len(t.split()) <= 16
             and not re.match(r"^(tk|tb|to|ts|tr|tn)\s*\d*\s*[:.]", laag)
             and not laag.startswith(("technisch", "technical", "programmeer", "programming",
                                      "tools", "knelpunt", "bottleneck", "oplossing", "solution",
@@ -483,8 +490,10 @@ def classificeer_techniek(par) -> str:
             or re.match(r"^(?i:als\s+)?(TR|TN)\s*\d*\b", t)):
         return "tr"
 
-    # Technische oplossingsrichting / technical solution (TO1, TS1, enz.)
-    if (re.match(r"^(als\s+)?(de\s+)?technische?\s+oplossingsricht", laag)
+    # Technische oplossingsrichting / technical solution (TO1, TS1, enz.).
+    # "oplossing" zonder "richting"-suffix ook accepteren (bv. "technische
+    # oplossing 1 is..."), niet alleen "oplossingsricht(ing)".
+    if (re.match(r"^(als\s+)?(de\s+)?technische?\s+oplossing\w*", laag)
             or re.match(r"^(als\s+)?technical\s+solution", laag)
             or re.match(r"^(als\s+)?(to|ts)\s*\d*\s*[:.]", laag)
             or re.match(r"^(?i:als\s+)?(TO|TS)\s*\d*\b", t)):
@@ -500,6 +509,38 @@ def classificeer_techniek(par) -> str:
     if "knelpunt" in laag[:60] or "bottleneck" in laag[:60]:
         return "tk"
     return "context"  # inleidende componenttekst -> hoort bij TK
+
+
+def _is_echte_projectkop(elementen, idx, venster=6):
+    """Onderscheidt een ECHTE projectkop van een toevallige vermelding van
+    'Project <code>: ...' in een inleiding/inhoudsopgave-sectie (de naam
+    hiervan wisselt per consultant: 'Inleiding', 'Inhoudsopgave',
+    'WBSO-projecten', ...; generiek i.p.v. op trefwoorden gebaseerd).
+
+    Een echte projectkop wordt altijd gevolgd door het kopblok (Statutaire
+    bedrijfsnaam/Company name, Periode/Period, Aantal ontwikkeluren/hours,
+    Kosten/Costs, Startdatum/Start date) of een gesplitste titelregel
+    ('Project title:'); een vermelding in een inleiding nooit. Kijkt vanaf
+    idx+1 een beperkt aantal niet-lege alinea's vooruit, tot de eerstvolgende
+    kandidaat-projectkop (die hoort dan bij het VOLGENDE project, dus stopt
+    het zoeken hier)."""
+    gezien = 0
+    for volgend_el in elementen[idx + 1:]:
+        if isinstance(volgend_el, Table):
+            continue
+        volgende_tekst = schoon(paragraaf_tekst(volgend_el))
+        if not volgende_tekst:
+            continue
+        if RE_KOPBLOK_STRICT.match(volgende_tekst) or RE_PROJECT_TITEL.match(volgende_tekst):
+            return True
+        if (RE_PROJECT.match(volgende_tekst)
+                or RE_PROJECT_NUMMER.match(volgende_tekst)
+                or RE_PROJECT_TAB.match(paragraaf_tekst(volgend_el))):
+            return False
+        gezien += 1
+        if gezien >= venster:
+            break
+    return False
 
 
 def parse_docx(pad: str):
@@ -536,7 +577,8 @@ def parse_docx(pad: str):
 
     verwacht_tools = False
 
-    for el in body_elementen(doc):
+    elementen = list(body_elementen(doc))
+    for idx, el in enumerate(elementen):
         if isinstance(el, Table):
             if project is not None and sectie == "fasering":
                 for rij in el.rows:
@@ -560,7 +602,7 @@ def parse_docx(pad: str):
 
         # Gesplitste projectkop eerst: "Project number:" start een nieuw project.
         m_nummer = RE_PROJECT_NUMMER.match(tekst)
-        if m_nummer and eerste_run_bold:
+        if m_nummer and eerste_run_bold and _is_echte_projectkop(elementen, idx):
             if project:
                 projecten.append(project)
             project = nieuw_project(m_nummer.group(1).strip(), "")
@@ -585,7 +627,7 @@ def parse_docx(pad: str):
         if m_tab and eerste_run_bold:
             code_kandidaat = m_tab.group(1).strip()
             code_achtig = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-\u2010-\u2015.]{0,24}", code_kandidaat))
-            if code_achtig:
+            if code_achtig and _is_echte_projectkop(elementen, idx):
                 if project:
                     projecten.append(project)
                 project = nieuw_project(code_kandidaat, schoon(m_tab.group(2)))
@@ -603,7 +645,7 @@ def parse_docx(pad: str):
             # dat patroon volgt (zodat niet-vette projectkoppen ook herkend worden,
             # zonder dat gewone zinnen die met "Project" beginnen matchen).
             code_achtig = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-\u2010-\u2015.]{0,24}", code_kandidaat))
-            if eerste_run_bold or code_achtig:
+            if (eerste_run_bold or code_achtig) and _is_echte_projectkop(elementen, idx):
                 if project:
                     projecten.append(project)
                 project = nieuw_project(code_kandidaat, m.group(2))
