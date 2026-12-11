@@ -163,12 +163,6 @@ def normaliseer_projectcode(code: str) -> str:
     code = re.sub(r"-{2,}", "-", code)
     return code
 RE_HEADERVELD = re.compile(r"^(Statutaire bedrijfsnaam|Statutory company name|Periode|Period|Application period|Kosten/uitgaven|Costs/expenses|Startdatum|Start date|Starting date|Start project|Startdatum project|[^\n:]{0,60}(?:uren|hours)[^\n:]{0,60})\s*:\s*(.*)$", re.IGNORECASE)
-# Striktere variant zonder het generieke uren/hours-vangnet, puur voor het
-# vooruitkijken naar een echte projectkop (_is_echte_projectkop). Dat
-# generieke stuk matcht te makkelijk op een toevallige regel die ergens
-# "uren"/"hours" bevat (bv. een algemene samenvattingsregel in een
-# inleiding), wat anders een fantoomproject bevestigt i.p.v. ontkracht.
-RE_KOPBLOK_STRICT = re.compile(r"^(Statutaire bedrijfsnaam|Statutory company name|Periode|Period|Application period|Kosten/uitgaven|Costs/expenses|Startdatum|Start date|Starting date|Start project|Startdatum project)\s*:\s*(.*)$", re.IGNORECASE)
 # Vangnet: startdatum-label zonder dubbele punt (vergeten scheidingsteken),
 # bv. "Starting date 01-01-2026" i.p.v. "Starting date: 01-01-2026". Alleen
 # voor de startdatum-labels zelf, niet voor de overige/generieke labels
@@ -531,7 +525,15 @@ def _is_echte_projectkop(elementen, idx, venster=6):
         volgende_tekst = schoon(paragraaf_tekst(volgend_el))
         if not volgende_tekst:
             continue
-        if RE_KOPBLOK_STRICT.match(volgende_tekst) or RE_PROJECT_TITEL.match(volgende_tekst):
+        m_kopblok = RE_HEADERVELD.match(volgende_tekst)
+        # Het generieke uren/hours-vangnet in RE_HEADERVELD mag hier
+        # meetellen (nodig voor labels als "Forecasted R&D hours:" die geen
+        # van de vaste labels zijn), maar alleen als het gematchte label zelf
+        # kort is (<=4 woorden) — dat is hoe een echt kopblok-label eruitziet.
+        # Een langere, samengestelde zin die toevallig "uren"/"hours" bevat
+        # (bv. "S&O-uren en kosten & uitgaven: periode ...", gezien in een
+        # inleidende samenvatting) moet hier NIET als bevestiging gelden.
+        if (m_kopblok and len(m_kopblok.group(1).split()) <= 4) or RE_PROJECT_TITEL.match(volgende_tekst):
             return True
         if (RE_PROJECT.match(volgende_tekst)
                 or RE_PROJECT_NUMMER.match(volgende_tekst)
