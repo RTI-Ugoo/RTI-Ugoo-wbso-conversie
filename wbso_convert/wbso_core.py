@@ -343,7 +343,7 @@ def _strip_marker_label(tekst: str) -> str:
     'TK:', 'TO:', 'TR:', 'Technisch knelpunt:', 'Technische oplossingsrichting:',
     'Technisch risico:'. De inhoud zelf blijft staan; alleen het label verdwijnt."""
     patronen = [
-        r"^(TK|TB|TO|TS|TR|TN)\s*\d*\s*:\s*",
+        r"^(TK|TB|TO|TS|TR|TN)\s*\d*[a-zA-Z]?\s*:\s*",
         r"^Technische?\s+knelpunt(en)?\s*:\s*",
         r"^Technische?\s+oplossingsricht(ing|ingen)?\s*:\s*",
         r"^Technische?\s+risico'?s?\s*:\s*",
@@ -476,11 +476,15 @@ def classificeer_techniek(par) -> str:
     # (t, niet laag) en eisen hoofdletters (TR/TN), zodat een gewone zin die
     # toevallig met "Tr "/"Tk " begint niet per ongeluk als marker geldt. De
     # kolon-varianten blijven hoofdletterongevoelig, want de dubbele punt
-    # maakt die al veilig.
+    # maakt die al veilig. Naast een cijfer (TK1, TO2) ook één letter erachter
+    # toegestaan (TKa, TOb) — sommige consultants letteren losse knelpunten/
+    # oplossingen binnen hetzelfde component i.p.v. ze te nummeren. Eén letter
+    # i.p.v. willekeurig veel voorkomt dat een gewoon woord als "Totaal:" of
+    # "Transport:" per ongeluk als marker matcht.
     if (re.match(r"^(het\s+|als\s+)?technische?\s+risico", laag)
             or re.match(r"^technical\s+risk", laag)
             or re.match(r"^technical\s+novelty", laag)
-            or re.match(r"^(tr|tn)\s*\d*\s*[:.]", laag)
+            or re.match(r"^(tr|tn)\s*\d*[a-z]?\s*[:.]", laag)
             or re.match(r"^(?i:als\s+)?(TR|TN)\s*\d*\b", t)):
         return "tr"
 
@@ -489,14 +493,14 @@ def classificeer_techniek(par) -> str:
     # oplossing 1 is..."), niet alleen "oplossingsricht(ing)".
     if (re.match(r"^(als\s+)?(de\s+)?technische?\s+oplossing\w*", laag)
             or re.match(r"^(als\s+)?technical\s+solution", laag)
-            or re.match(r"^(als\s+)?(to|ts)\s*\d*\s*[:.]", laag)
+            or re.match(r"^(als\s+)?(to|ts)\s*\d*[a-z]?\s*[:.]", laag)
             or re.match(r"^(?i:als\s+)?(TO|TS)\s*\d*\b", t)):
         return "to"
 
     # Technisch knelpunt / technical bottleneck (TK1, TB1, enz.)
     if (re.match(r"^(het\s+)?technisch(e)?\s+knelpunt", laag)
             or re.match(r"^(het\s+)?technical\s+bottleneck", laag)
-            or re.match(r"^(als\s+)?(tk|tb)\s*\d*\s*[:.]", laag)
+            or re.match(r"^(als\s+)?(tk|tb)\s*\d*[a-z]?\s*[:.]", laag)
             or re.match(r"^(?i:als\s+)?(TK|TB)\s*\d*\b", t)
             or laag.startswith(("knelpunt", "bottleneck"))):
         return "tk"
