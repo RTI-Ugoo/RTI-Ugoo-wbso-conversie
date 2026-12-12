@@ -588,16 +588,26 @@ def parse_docx(pad: str):
         if isinstance(el, Table):
             if project is not None and sectie == "fasering":
                 for rij in el.rows:
-                    cellen = [schoon(c.text) for c in rij.cells]
-                    if len(cellen) < 2:
+                    ruwe_cellen = [c.text for c in rij.cells]
+                    if len(ruwe_cellen) < 2:
                         continue
                     # Activiteit = eerste cel. Datum = LAATSTE cel.
                     # Sommige tabellen hebben 3 kolommen (activiteit dubbel + datum);
                     # door de laatste cel als datum te nemen werkt zowel 2 als 3 koloms.
-                    activiteit = cellen[0]
-                    datum = cellen[-1]
-                    if activiteit and not activiteit.lower().startswith(("ontwikkeling", "development activity")):
-                        project["fasering"].append((activiteit, datum))
+                    # Sommige consultants zetten meerdere activiteiten in ÉÉN cel,
+                    # gescheiden door een regeleinde binnen de cel (bv. "TK1:
+                    # Technisch ontwerp\nTK1: Programmeren\n..." met evenveel
+                    # datums eronder in de datumcel). Dat splitst hier naar aparte
+                    # faseringsregels i.p.v. alles als één regel samen te proppen.
+                    activiteit_regels = [schoon(r) for r in ruwe_cellen[0].split("\n")]
+                    datum_regels = [schoon(r) for r in ruwe_cellen[-1].split("\n")]
+                    if len(activiteit_regels) > 1 and len(activiteit_regels) == len(datum_regels):
+                        paren = list(zip(activiteit_regels, datum_regels))
+                    else:
+                        paren = [(schoon(ruwe_cellen[0]), schoon(ruwe_cellen[-1]))]
+                    for activiteit, datum in paren:
+                        if activiteit and not activiteit.lower().startswith(("ontwikkeling", "development activity")):
+                            project["fasering"].append((activiteit, datum))
             continue
 
         tekst = schoon(paragraaf_tekst(el))
@@ -777,6 +787,15 @@ def parse_docx(pad: str):
                 project["tk"].append(kop)
                 continue
             # Componentnummer afleiden (bv. 'TK2' -> '2') voor TO2:/TR2:-labels.
+            # Dit mag ook direct uit de marker van de HUIDIGE regel komen (bv.
+            # "TK2: ..."), niet alleen uit een los "component"-kopje — veel
+            # documenten hebben geen apart component-kopje en gaan direct door
+            # met genummerde TK1:/TO1:/TR1:-markers. Zonder dit zou het nummer
+            # nooit bekend worden en het TO<nr>:/TR<nr>:-label altijd wegvallen,
+            # ook al staat het nummer overduidelijk in de brontekst zelf.
+            m_marker_nr = re.match(r"^(?:TK|TB|TO|TS|TR|TN)\s*(\d+)", tekst, re.IGNORECASE)
+            if m_marker_nr:
+                huidige_component = f"TK{m_marker_nr.group(1)}"
             comp_nr = ""
             if huidige_component:
                 mnr = re.search(r"(\d+)", huidige_component)
